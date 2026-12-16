@@ -1,0 +1,98 @@
+name: Publish links to v1.0.0 release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - link.txt
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download files from link.txt
+        run: |
+          python3 - <<'PY'
+          import os
+          from email.message import Message
+          from pathlib import Path, PurePosixPath
+          from urllib.parse import unquote, urlparse
+          from urllib.request import Request, urlopen
+
+          output = Path("downloads")
+          output.mkdir(exist_ok=True)
+          names = set()
+
+          for line_number, raw in enumerate(Path("link.txt").read_text().splitlines(), 1):
+              url = raw.strip()
+              if not url or url.startswith("#"):
+                  continue
+
+              parsed = urlparse(url)
+              if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                  raise ValueError(f"link.txt:{line_number}: expected an HTTP(S) download URL")
+
+              request = Request(url, headers={"User-Agent": "LDown-release-workflow"})
+              with urlopen(request, timeout=60) as response:
+                  disposition = Message()
+                  disposition["content-disposition"] = response.headers.get("Content-Disposition", "")
+                  filename = disposition.get_filename()
+                  if not filename:
+                      filename = unquote(PurePosixPath(parsed.path).name)
+                  if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
+                      raise ValueError(f"link.txt:{line_number}: could not determine a safe filename")
+                  if any(ord(char) < 32 for char in filename):
+                      raise ValueError(f"link.txt:{line_number}: filename contains control characters")
+                  if filename in names:
+                      raise ValueError(f"link.txt:{line_number}: duplicate asset filename {filename!r}")
+                  names.add(filename)
+
+                  with (output / filename).open("wb") as asset:
+                      while chunk := response.read(1024 * 1024):
+                          asset.write(chunk)
+          PY
+
+      - name: Create release if needed and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v1.0.0 \\
+              --repo "$GITHUB_REPOSITORY" \\
+              --title "v1.0.0" \\
+              --notes "Files listed in link.txt are published here automatically."
+          fi
+
+          mapfile -d '' assets < <(find downloads -maxdepth 1 -type f -print0)
+          if ((${#assets[@]})); then
+            gh release upload v1.0.0 --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          fi
+
+      - name: Keep the release link at the end of README
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          readme = Path("README.md")
+          release_line = "Release link: [v1.0.0](https://github.com/AghaBanafshi-2/LDown/releases/tag/v1.0.0)"
+          lines = readme.read_text().splitlines()
+          lines = [line for line in lines if not line.startswith("Release link: [v1.0.0]")]
+          lines.extend(["", release_line])
+          readme.write_text("\n".join(lines) + "\n")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- README.md; then
+            git add README.md
+            git commit -m "Update v1.0.0 release link in README"
+            git push origin main
+          fi
