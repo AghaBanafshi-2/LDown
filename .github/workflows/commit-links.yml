@@ -91,7 +91,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- README.md downloads/
+          git add -- README.md
+          if find downloads -maxdepth 1 -type f -print -quit | grep -q .; then
+            git add -- downloads/
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "Download files listed in link_commit.txt"
             git push origin HEAD:main
