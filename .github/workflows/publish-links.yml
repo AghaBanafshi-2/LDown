@@ -21,7 +21,6 @@ jobs:
       - name: Download files from link.txt
         run: |
           python3 - <<'PY'
-          import os
           from email.message import Message
           from pathlib import Path, PurePosixPath
           from urllib.parse import unquote, urlparse
@@ -65,9 +64,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create v1.0.0 \\
-              --repo "$GITHUB_REPOSITORY" \\
-              --title "v1.0.0" \\
+            gh release create v1.0.0 \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "v1.0.0" \
               --notes "Files listed in link.txt are published here automatically."
           fi
 
