@@ -1,0 +1,98 @@
+name: Commit linked downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - link_commit.txt
+
+permissions:
+  contents: write
+
+jobs:
+  download-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download files listed in link_commit.txt
+        run: |
+          python3 - <<'PY'
+          from email.message import Message
+          from pathlib import Path, PurePosixPath
+          from urllib.parse import unquote, urlparse
+          from urllib.request import Request, urlopen
+
+          output = Path("downloads")
+          output.mkdir(exist_ok=True)
+          names = set()
+
+          for line_number, raw in enumerate(Path("link_commit.txt").read_text().splitlines(), 1):
+              url = raw.strip()
+              if not url or url.startswith("#"):
+                  continue
+
+              parsed = urlparse(url)
+              if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                  raise ValueError(f"link_commit.txt:{line_number}: expected an HTTP(S) download URL")
+
+              request = Request(url, headers={"User-Agent": "LDown-download-workflow"})
+              with urlopen(request, timeout=60) as response:
+                  disposition = Message()
+                  disposition["content-disposition"] = response.headers.get("Content-Disposition", "")
+                  filename = disposition.get_filename()
+                  if not filename:
+                      filename = unquote(PurePosixPath(parsed.path).name)
+                  if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
+                      raise ValueError(f"link_commit.txt:{line_number}: could not determine a safe filename")
+                  if any(ord(char) < 32 for char in filename):
+                      raise ValueError(f"link_commit.txt:{line_number}: filename contains control characters")
+                  if filename in names:
+                      raise ValueError(f"link_commit.txt:{line_number}: duplicate filename {filename!r}")
+                  names.add(filename)
+
+                  with (output / filename).open("wb") as asset:
+                      while chunk := response.read(1024 * 1024):
+                          asset.write(chunk)
+          PY
+
+      - name: Add raw download links to README
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import quote
+
+          readme = Path("README.md")
+          text = readme.read_text()
+          start = "<!-- link-commit-assets:start -->"
+          end = "<!-- link-commit-assets:end -->"
+          if start not in text or end not in text:
+              raise ValueError("README.md is missing the generated downloads markers")
+
+          assets = sorted(path for path in Path("downloads").iterdir() if path.is_file())
+          links = []
+          for asset in assets:
+              label = asset.name.replace("\\", "\\\\").replace("]", "\\]")
+              raw_url = (
+                  "https://raw.githubusercontent.com/AghaBanafshi-2/LDown/main/downloads/"
+                  + quote(asset.name, safe="")
+              )
+              links.append(f"- [{label}]({raw_url})")
+
+          section = start + "\n" + "\n".join(links) + "\n" + end
+          before, remainder = text.split(start, 1)
+          _, after = remainder.split(end, 1)
+          readme.write_text(before + section + after)
+          PY
+
+      - name: Commit downloaded files and README links
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- README.md downloads/
+          if ! git diff --cached --quiet; then
+            git commit -m "Download files listed in link_commit.txt"
+            git push origin HEAD:main
+          fi
