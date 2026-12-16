@@ -1,1 +1,2 @@
 # Add one direct-download URL per line.
+https://meteorclient.com/api/download?version=1.21.5
